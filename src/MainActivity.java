@@ -1,11 +1,14 @@
 package com.example.kirimfile;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.media.MediaScannerConnection;
 import android.os.Bundle;
 import android.os.Environment;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.TextView;
 
 import java.io.BufferedInputStream;
@@ -54,6 +57,8 @@ public class MainActivity extends Activity {
 
     private ServerSocket server;
     private volatile boolean running;
+    private volatile boolean useSd;
+    private SharedPreferences prefs;
     private TextView addr;
     private TextView status;
 
@@ -61,6 +66,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        prefs = getSharedPreferences("kirimfile", MODE_PRIVATE);
+        useSd = prefs.getBoolean("sd", true);
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -74,12 +82,40 @@ public class MainActivity extends Activity {
         addr.setTextSize(26);
         addr.setPadding(0, 24, 0, 24);
 
+        TextView lbl = new TextView(this);
+        lbl.setText("Simpan file ke:");
+        lbl.setTextSize(16);
+
+        RadioGroup rg = new RadioGroup(this);
+        RadioButton rSd = new RadioButton(this);
+        rSd.setId(101);
+        if (sdDir(Environment.DIRECTORY_MUSIC) != null) {
+            rSd.setText("SD card");
+        } else {
+            rSd.setText("SD card (tidak terdeteksi, otomatis ke memori HP)");
+        }
+        RadioButton rInt = new RadioButton(this);
+        rInt.setId(102);
+        rInt.setText("Memori HP");
+        rg.addView(rSd);
+        rg.addView(rInt);
+        rg.check(useSd ? 101 : 102);
+        rg.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
+            public void onCheckedChanged(RadioGroup g, int id) {
+                useSd = (id == 101);
+                prefs.edit().putBoolean("sd", useSd).apply();
+            }
+        });
+
         status = new TextView(this);
         status.setTextSize(16);
+        status.setPadding(0, 24, 0, 0);
         status.setText("Menunggu file...");
 
         box.addView(t);
         box.addView(addr);
+        box.addView(lbl);
+        box.addView(rg);
         box.addView(status);
         setContentView(box);
 
@@ -169,7 +205,7 @@ public class MainActivity extends Activity {
                 }
                 if (left == 0) {
                     MediaScannerConnection.scanFile(this, new String[]{f.getAbsolutePath()}, null, null);
-                    setStatus("Diterima: " + f.getName());
+                    setStatus("Diterima: " + f.getName() + "\nLokasi: " + f.getParent());
                     reply(out, 200, "text/plain", "OK".getBytes("UTF-8"));
                 } else {
                     f.delete();
@@ -216,12 +252,33 @@ public class MainActivity extends Activity {
         return n;
     }
 
+    // Folder milik aplikasi di SD card (KitKat hanya mengizinkan folder ini).
+    private File sdDir(String type) {
+        try {
+            File[] dirs = getExternalFilesDirs(type);
+            if (dirs != null && dirs.length > 1 && dirs[1] != null) {
+                File d = dirs[1];
+                d.mkdirs();
+                if (d.isDirectory() && d.canWrite()) return d;
+            }
+        } catch (Exception e) {
+            // abaikan
+        }
+        return null;
+    }
+
     private File targetFile(String name) {
         String lower = name.toLowerCase(Locale.US);
         boolean audio = lower.matches(".*\\.(mp3|m4a|aac|wav|ogg|flac|wma|amr|opus)$");
-        File dir = Environment.getExternalStoragePublicDirectory(
-                audio ? Environment.DIRECTORY_MUSIC : Environment.DIRECTORY_DOWNLOADS);
-        dir.mkdirs();
+        String type = audio ? Environment.DIRECTORY_MUSIC : Environment.DIRECTORY_DOWNLOADS;
+
+        File dir = null;
+        if (useSd) dir = sdDir(type);
+        if (dir == null) {
+            dir = Environment.getExternalStoragePublicDirectory(type);
+            dir.mkdirs();
+        }
+
         int dot = name.lastIndexOf('.');
         String base = dot > 0 ? name.substring(0, dot) : name;
         String ext = dot > 0 ? name.substring(dot) : "";
